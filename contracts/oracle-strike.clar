@@ -192,3 +192,79 @@
     (ok true)
   )
 )
+
+;; Claim prediction rewards
+(define-public (claim-prediction-rewards (market-id uint))
+  (let (
+      (market-data (unwrap! (map-get? prediction-markets market-id) ERR_NOT_FOUND))
+      (position-data (unwrap!
+        (map-get? participant-positions {
+          market-id: market-id,
+          participant: tx-sender,
+        })
+        ERR_NOT_FOUND
+      ))
+    )
+    ;; Validate claim conditions
+    (asserts! (get is-resolved market-data) ERR_MARKET_UNRESOLVED)
+    (asserts! (not (get rewards-claimed position-data)) ERR_REWARDS_CLAIMED)
+
+    (let (
+        (price-increased (> (get final-price market-data) (get initial-price market-data)))
+        (winning-direction (if price-increased
+          "bullish"
+          "bearish"
+        ))
+        (total-pool (+ (get total-bullish-stakes market-data)
+          (get total-bearish-stakes market-data)
+        ))
+        (winning-pool (if price-increased
+          (get total-bullish-stakes market-data)
+          (get total-bearish-stakes market-data)
+        ))
+        (participant-stake (get stake-amount position-data))
+      )
+      ;; Verify winning position
+      (asserts! (is-eq (get position-type position-data) winning-direction)
+        ERR_INVALID_PREDICTION
+      )
+      (asserts! (> winning-pool u0) ERR_INVALID_PARAMS)
+
+      (let (
+          (gross-rewards (/ (* participant-stake total-pool) winning-pool))
+          (platform-fee (/ (* gross-rewards (var-get platform-fee-rate)) u10000))
+          (net-payout (- gross-rewards platform-fee))
+        )
+        ;; Process transfers
+        (try! (as-contract (stx-transfer? net-payout (as-contract tx-sender) tx-sender)))
+        (try! (as-contract (stx-transfer? platform-fee (as-contract tx-sender) CONTRACT_OWNER)))
+
+        ;; Mark rewards as claimed
+        (map-set participant-positions {
+          market-id: market-id,
+          participant: tx-sender,
+        }
+          (merge position-data { rewards-claimed: true })
+        )
+
+        (ok net-payout)
+      )
+    )
+  )
+)
+
+;; READ-ONLY FUNCTIONS
+
+(define-read-only (get-market-details (market-id uint))
+  (map-get? prediction-markets market-id)
+)
+
+(define-read-only (get-participant-position
+    (market-id uint)
+    (participant principal)
+  )
+  (map-get? participant-positions {
+    market-id: market-id,
+    participant: participant,
+  })
+)
