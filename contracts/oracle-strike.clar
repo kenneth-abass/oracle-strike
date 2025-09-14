@@ -99,3 +99,96 @@
     (ok market-id)
   )
 )
+
+;; Submit price prediction with stake
+(define-public (submit-prediction
+    (market-id uint)
+    (price-direction (string-ascii 8))
+    (stake-amount uint)
+  )
+  (let (
+      (market-data (unwrap! (map-get? prediction-markets market-id) ERR_NOT_FOUND))
+      (current-height stacks-block-height)
+      (participants-list (default-to (list) (map-get? market-participants market-id)))
+    )
+    ;; Validate market timing
+    (asserts!
+      (and
+        (>= current-height (get market-start-height market-data))
+        (< current-height (get market-end-height market-data))
+      )
+      ERR_MARKET_INACTIVE
+    )
+
+    ;; Validate prediction parameters
+    (asserts!
+      (or (is-eq price-direction "bullish") (is-eq price-direction "bearish"))
+      ERR_INVALID_PREDICTION
+    )
+    (asserts! (>= stake-amount (var-get min-stake-amount)) ERR_INVALID_PARAMS)
+    (asserts! (<= stake-amount (stx-get-balance tx-sender))
+      ERR_INSUFFICIENT_FUNDS
+    )
+
+    ;; Transfer stake to contract
+    (try! (stx-transfer? stake-amount tx-sender (as-contract tx-sender)))
+
+    ;; Record participant position
+    (map-set participant-positions {
+      market-id: market-id,
+      participant: tx-sender,
+    } {
+      position-type: price-direction,
+      stake-amount: stake-amount,
+      rewards-claimed: false,
+      entry-block: current-height,
+    })
+
+    ;; Update market totals
+    (map-set prediction-markets market-id
+      (merge market-data {
+        total-bullish-stakes: (if (is-eq price-direction "bullish")
+          (+ (get total-bullish-stakes market-data) stake-amount)
+          (get total-bullish-stakes market-data)
+        ),
+        total-bearish-stakes: (if (is-eq price-direction "bearish")
+          (+ (get total-bearish-stakes market-data) stake-amount)
+          (get total-bearish-stakes market-data)
+        ),
+      })
+    )
+
+    ;; Add participant to list if not already present
+    (map-set market-participants market-id
+      (unwrap! (as-max-len? (append participants-list tx-sender) u100)
+        ERR_INVALID_PARAMS
+      ))
+
+    (ok true)
+  )
+)
+
+;; Oracle resolves market with final price
+(define-public (resolve-market-outcome
+    (market-id uint)
+    (final-btc-price uint)
+  )
+  (let ((market-data (unwrap! (map-get? prediction-markets market-id) ERR_NOT_FOUND)))
+    ;; Validate oracle permissions
+    (asserts! (is-eq tx-sender (var-get oracle-principal)) ERR_UNAUTHORIZED)
+    (asserts! (>= stacks-block-height (get market-end-height market-data))
+      ERR_MARKET_INACTIVE
+    )
+    (asserts! (not (get is-resolved market-data)) ERR_INVALID_PARAMS)
+    (asserts! (> final-btc-price u0) ERR_INVALID_PARAMS)
+
+    ;; Update market with resolution
+    (map-set prediction-markets market-id
+      (merge market-data {
+        final-price: final-btc-price,
+        is-resolved: true,
+      })
+    )
+    (ok true)
+  )
+)
