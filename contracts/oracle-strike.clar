@@ -1,0 +1,101 @@
+;; OracleStrike: Advanced Bitcoin Price Oracle & Prediction Platform
+;;
+;; Summary: A sophisticated decentralized prediction market enabling users to forecast Bitcoin price movements
+;; with transparent oracle-based settlements and automatic reward distribution on Stacks blockchain.
+;;
+;; Description: OracleStrike revolutionizes Bitcoin price speculation by creating trustless prediction markets
+;; where users can stake STX tokens on Bitcoin's price direction. The platform leverages verified oracles
+;; for accurate price feeds, implements fair reward mechanics based on proportional stakes, and ensures
+;; transparent market resolution. Each market represents a time-bounded prediction window with defined
+;; start and end blocks, allowing participants to bet on whether Bitcoin's price will increase or decrease.
+;; Winners receive proportional rewards minus platform fees, creating an engaging and profitable DeFi
+;; experience built on Bitcoin's Layer 2 infrastructure.
+
+;; CONSTANTS & ERROR CODES
+
+(define-constant CONTRACT_OWNER tx-sender)
+(define-constant ERR_UNAUTHORIZED (err u100))
+(define-constant ERR_NOT_FOUND (err u101))
+(define-constant ERR_INVALID_PREDICTION (err u102))
+(define-constant ERR_MARKET_INACTIVE (err u103))
+(define-constant ERR_REWARDS_CLAIMED (err u104))
+(define-constant ERR_INSUFFICIENT_FUNDS (err u105))
+(define-constant ERR_INVALID_PARAMS (err u106))
+(define-constant ERR_MARKET_UNRESOLVED (err u107))
+
+;; DATA STORAGE
+
+(define-data-var oracle-principal principal 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM)
+(define-data-var min-stake-amount uint u1000000) ;; 1 STX minimum
+(define-data-var platform-fee-rate uint u200) ;; 2% in basis points
+(define-data-var next-market-id uint u1)
+
+;; DATA MAPS
+
+(define-map prediction-markets
+  uint
+  {
+    initial-price: uint,
+    final-price: uint,
+    total-bullish-stakes: uint,
+    total-bearish-stakes: uint,
+    market-start-height: uint,
+    market-end-height: uint,
+    is-resolved: bool,
+    creator: principal,
+  }
+)
+
+(define-map participant-positions
+  {
+    market-id: uint,
+    participant: principal,
+  }
+  {
+    position-type: (string-ascii 8),
+    stake-amount: uint,
+    rewards-claimed: bool,
+    entry-block: uint,
+  }
+)
+
+(define-map market-participants
+  uint
+  (list 100 principal)
+)
+
+;; CORE MARKET FUNCTIONS
+
+;; Create new prediction market
+(define-public (launch-prediction-market
+    (initial-btc-price uint)
+    (start-block-height uint)
+    (end-block-height uint)
+  )
+  (let ((market-id (var-get next-market-id)))
+    ;; Validate permissions and parameters
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (> end-block-height start-block-height) ERR_INVALID_PARAMS)
+    (asserts! (> initial-btc-price u0) ERR_INVALID_PARAMS)
+    (asserts! (>= start-block-height stacks-block-height) ERR_INVALID_PARAMS)
+
+    ;; Store market data
+    (map-set prediction-markets market-id {
+      initial-price: initial-btc-price,
+      final-price: u0,
+      total-bullish-stakes: u0,
+      total-bearish-stakes: u0,
+      market-start-height: start-block-height,
+      market-end-height: end-block-height,
+      is-resolved: false,
+      creator: tx-sender,
+    })
+
+    ;; Initialize empty participants list
+    (map-set market-participants market-id (list))
+
+    ;; Update counter
+    (var-set next-market-id (+ market-id u1))
+    (ok market-id)
+  )
+)
