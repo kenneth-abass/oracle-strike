@@ -268,3 +268,57 @@
     participant: participant,
   })
 )
+
+(define-read-only (get-platform-balance)
+  (stx-get-balance (as-contract tx-sender))
+)
+
+(define-read-only (get-market-participants (market-id uint))
+  (map-get? market-participants market-id)
+)
+
+(define-read-only (get-platform-stats)
+  {
+    oracle: (var-get oracle-principal),
+    min-stake: (var-get min-stake-amount),
+    fee-rate: (var-get platform-fee-rate),
+    next-market: (var-get next-market-id),
+    contract-balance: (stx-get-balance (as-contract tx-sender)),
+  }
+)
+
+;; ADMINISTRATIVE FUNCTIONS
+
+(define-public (update-oracle-address (new-oracle principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (ok (var-set oracle-principal new-oracle))
+  )
+)
+
+(define-public (adjust-minimum-stake (new-minimum uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (> new-minimum u0) ERR_INVALID_PARAMS)
+    (ok (var-set min-stake-amount new-minimum))
+  )
+)
+
+(define-public (modify-fee-rate (new-rate uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (<= new-rate u1000) ERR_INVALID_PARAMS) ;; Max 10%
+    (ok (var-set platform-fee-rate new-rate))
+  )
+)
+
+(define-public (withdraw-platform-fees (withdrawal-amount uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (<= withdrawal-amount (stx-get-balance (as-contract tx-sender)))
+      ERR_INSUFFICIENT_FUNDS
+    )
+    (try! (as-contract (stx-transfer? withdrawal-amount (as-contract tx-sender) CONTRACT_OWNER)))
+    (ok withdrawal-amount)
+  )
+)
